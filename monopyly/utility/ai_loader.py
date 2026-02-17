@@ -1,6 +1,8 @@
 import os
-import imp
+import sys
 import inspect
+import importlib
+import importlib.util
 
 
 def _find_derived_classes(package, base_class):
@@ -32,22 +34,42 @@ def _find_derived_classes(package, base_class):
     return results
 
 
-def load_ais():
+def load_ais(root_folder="AIs"):
     '''
-    Finds packages containing AIs from the root->AIs folder and returns
+    Finds packages containing AIs from the given folder and returns
     a list of the AI objects they contain.
     '''
     from ..game import PlayerAIBase
 
-    # We find the AI package folders, which live in the "AIs" folder...
-    ai_folders = [item for item in os.listdir("AIs")]
+    # Ensure the folder is on sys.path so subpackages can be imported
+    abs_root = os.path.abspath(root_folder)
+    if abs_root not in sys.path:
+        sys.path.insert(0, abs_root)
+
+    # We find the AI package folders...
+    ai_folders = [item for item in os.listdir(root_folder)
+                  if os.path.isdir(os.path.join(root_folder, item))]
 
     # We loop through the packages...
     ais = []
     for ai_folder in ai_folders:
-        # We load each package...
-        package_folder = "AIs/" + ai_folder
-        ai_package = imp.load_package(ai_folder, package_folder)
+        # We load each package using importlib...
+        package_folder = os.path.join(root_folder, ai_folder)
+        init_path = os.path.join(package_folder, "__init__.py")
+        if not os.path.isfile(init_path):
+            continue
+        spec = importlib.util.spec_from_file_location(
+            ai_folder,
+            init_path,
+            submodule_search_locations=[package_folder]
+        )
+        if spec is None:
+            continue
+        ai_package = importlib.util.module_from_spec(spec)
+        try:
+            spec.loader.exec_module(ai_package)
+        except Exception:
+            continue
 
         # We find the classes they expose that are derived from the
         # base AI class...

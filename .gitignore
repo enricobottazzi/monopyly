@@ -1,7 +1,22 @@
-/.idea/workspace.xml
-/AIs/Sample_Daddies/__pycache__
-/AIs/Sample_LazyBones/__pycache__
-/AIs/Sample_Sophie/__pycache__
-obj
-bin
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+*.egg
+.venv/
+venv/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# C# build artifacts
+obj/
+bin/
 /gui/Monopyly/Monopyly.csproj.user
+
+# Logs
+*.log
