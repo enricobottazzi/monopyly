@@ -1,19 +1,48 @@
 """
 DeepAgent AI - LLM-powered Monopoly player using LangChain Deep Agents.
 
-Env vars: OPENAI_API_KEY (required), MONOPOLY_LLM_MODEL (default: openai:gpt-4o-mini)
+Env vars: MONOPOLY_LLM_MODEL (default: anthropic:claude-3-5-haiku-20241022)
 """
-import os
-import re
+import os, re
 from monopyly import *
 from deepagents import create_deep_agent
+from deepagents.backends.utils import create_file_data
+from langgraph.checkpoint.memory import MemorySaver
+
+DEAL_SKILL = """\
+---
+name: deal-eval
+description: Use this skill to evaluate deal proposals from other players.
+---
+
+# Deal Evaluation
+1. Accept deals that give you a complete set — value at 3-5x individual price.
+2. Reject deals that give opponent a complete set unless they massively overpay.
+3. Stations ~£200ea, utilities ~£150ea.
+4. Never drop below £200 cash after a deal.
+5. Set cash limits conservatively.
+"""
+
+BUY_PROPERTY_SKILL = """\
+---
+name: buy-property
+description: Use this skill to evaluate buying properties.
+---
+
+# Buy Property
+1. Buy properties that give you a complete set — value at 3-5x individual price.
+2. Reject deals that give opponent a complete set unless they massively overpay.
+"""
 
 SYSTEM_PROMPT = """\
 You are playing Monopoly (UK/London edition). Your goal is to WIN.
 
-When asked a game decision, answer DIRECTLY with ONLY the requested format.
-Do NOT use any tools — no files, no shell, no planning, no subagents.
-Just answer the question in the exact format specified.
+You have access to planning, filesystem, and skills.
+- Use write_todos to plan your strategy for complex decisions.
+- Check /skills/ for specialized guidance for deal evaluation when a deal is proposed to you or for buying properties decisions.
+
+When asked a game decision, answer DIRECTLY with ONLY the requested format after planning.
+Do NOT use subagents.
 
 Strategy tips:
 - Complete property sets let you build houses for much higher rent.
@@ -72,18 +101,36 @@ class DeepAgentAI(PlayerAIBase):
 
     def __init__(self):
         model = os.environ.get("MONOPOLY_LLM_MODEL", "anthropic:claude-3-5-haiku-20241022")
+        self._checkpointer = MemorySaver()
+        self._thread_id = "game-0"
+        self._seeded = False
+        self._skill_files = {
+            "/skills/deal-eval/SKILL.md": create_file_data(DEAL_SKILL),
+            "/skills/buy-property/SKILL.md": create_file_data(BUY_PROPERTY_SKILL),
+        }
         self.agent = create_deep_agent(
             model=model,
             system_prompt=SYSTEM_PROMPT,
+            skills=["/skills/"],
+            checkpointer=self._checkpointer,
         )
 
     def get_name(self):
         return "DeepAgent"
 
+    def start_of_game(self):
+        self._thread_id = f"game-{os.urandom(4).hex()}"
+        self._seeded = False
+
     def _ask(self, prompt):
         try:
+            payload = {"messages": [{"role": "user", "content": prompt}]}
+            if not self._seeded:
+                payload["files"] = self._skill_files
+                self._seeded = True
             result = self.agent.invoke(
-                {"messages": [{"role": "user", "content": prompt}]}
+                payload,
+                config={"configurable": {"thread_id": self._thread_id}},
             )
             for msg in reversed(result["messages"]):
                 if hasattr(msg, "content") and msg.content and msg.content.strip():
@@ -262,7 +309,25 @@ class DeepAgentAI(PlayerAIBase):
         return None
 
     def deal_proposed(self, game_state, player, deal_proposal):
-        # Reject all incoming deals for simplicity.
+        ctx = serialize(game_state, player)
+        offered = ", ".join(p.name for p in deal_proposal.properties_offered) or "none"
+        wanted = ", ".join(p.name for p in deal_proposal.properties_wanted) or "none"
+        resp = self._ask(
+            f"{ctx}\n\nDeal from {deal_proposal.proposed_by_player.name}:\n"
+            f"  They offer you: {offered}\n  They want from you: {wanted}\n"
+            f"  Cash they offer up to: £{deal_proposal.maximum_cash_offered}\n"
+            f"  Cash they want at least: £{deal_proposal.minimum_cash_wanted}\n"
+            "Check /skills/deal-eval/SKILL.md then reply:\n"
+            "REJECT or ACCEPT MAX_OFFERED=X or ACCEPT MIN_WANTED=X"
+        )
+        resp_upper = resp.upper()
+        if "ACCEPT" in resp_upper:
+            kw = {}
+            if "MAX_OFFERED" in resp_upper:
+                kw["maximum_cash_offered"] = self._first_int(resp_upper.split("MAX_OFFERED")[-1])
+            if "MIN_WANTED" in resp_upper:
+                kw["minimum_cash_wanted"] = self._first_int(resp_upper.split("MIN_WANTED")[-1])
+            return DealResponse(DealResponse.Action.ACCEPT, **kw)
         return DealResponse(DealResponse.Action.REJECT)
 
     def pay_ten_pounds_or_take_a_chance(self, game_state, player):
