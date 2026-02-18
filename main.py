@@ -48,13 +48,19 @@ else:
     # We select specific AIs from the ones loaded...
     sophie_ai = next(ai for ai in ais if ai.get_name() == "Sophie")
     generous_daddy_ai = next(ai for ai in ais if ai.get_name() == "Generous Daddy")
-    mean_daddy_ai = next(ai for ai in ais if ai.get_name() == "Mean Daddy")
+    deep_agent_ai = next(ai for ai in ais if ai.get_name() == "DeepAgent")
 
     # We set up and play a single game...
     game = Game()
     game.add_player(sophie_ai)
     game.add_player(generous_daddy_ai)
-    game.add_player(mean_daddy_ai)
+
+    # The DeepAgent uses LLM calls which are much slower than local AI
+    # processing, so we give it a generous time limit (instead of the
+    # default 20 seconds).
+    deep_agent_player = game.add_player(deep_agent_ai)
+    deep_agent_player.state.ai_processing_seconds_remaining = 999999.0
+
     game.play_game()
 
 
